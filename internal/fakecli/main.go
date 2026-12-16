@@ -47,6 +47,10 @@ func main() {
 			resp := map[string]any{"subtype": "success", "request_id": reqID}
 			req, _ := msg["request"].(map[string]any)
 			if st, _ := req["subtype"].(string); st == "initialize" {
+				if os.Getenv("FAKE_INIT_ERROR") == "1" {
+					writeLine(map[string]any{"type": "control_response", "response": map[string]any{"subtype": "error", "request_id": reqID, "error": "fixture rejected init"}})
+					continue
+				}
 				resp["response"] = map[string]any{
 					"commands": []map[string]any{{"name": "/help", "description": "fake"}},
 				}

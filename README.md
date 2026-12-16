@@ -220,3 +220,7 @@ the new model).
 - [godeps/qoder-agent-sdk-go](https://github.com/godeps/qoder-agent-sdk-go) — same shape for Qoder
 - [godeps/codex-sdk-go](https://github.com/godeps/codex-sdk-go) — same shape for Codex
 - [CodeBuddy Agent SDK docs](https://www.codebuddy.cn/docs/cli/sdk)
+
+### Supervised launch (v0.3.1)
+
+A host can use `WithCommandHook` to configure process supervision before spawn, and `WithStrictControl(true)` to require an acknowledged initialize handshake and reject unsupported control requests. The host still owns process-tree cleanup, workspace policy and permission decisions.

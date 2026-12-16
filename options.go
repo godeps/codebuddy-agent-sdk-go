@@ -3,6 +3,7 @@ package codebuddy
 import (
 	"context"
 	"encoding/json"
+	"os/exec"
 
 	"github.com/godeps/codebuddy-agent-sdk-go/auth"
 	"github.com/godeps/codebuddy-agent-sdk-go/protocol"
@@ -24,6 +25,12 @@ type Options struct {
 	Auth auth.APIKeyAuth
 	// Debug enables CLI debug logging on stderr.
 	Debug bool
+	// CommandHook lets a trusted host attach process supervision before Start.
+	// Returning an error prevents the CLI from starting.
+	CommandHook func(*exec.Cmd) error
+	// StrictControl requires a successful initialize response and rejects
+	// unhandled control requests. Use for remotely supervised turns.
+	StrictControl bool
 
 	// --- Model / behavior ---
 	Model         string
@@ -178,7 +185,9 @@ func (o *Options) WithAddDir(dirs ...string) *Options {
 	o.AdditionalDirs = append(o.AdditionalDirs, dirs...)
 	return o
 }
-func (o *Options) WithDebug(b bool) *Options { o.Debug = b; return o }
+func (o *Options) WithDebug(b bool) *Options                        { o.Debug = b; return o }
+func (o *Options) WithCommandHook(f func(*exec.Cmd) error) *Options { o.CommandHook = f; return o }
+func (o *Options) WithStrictControl(b bool) *Options                { o.StrictControl = b; return o }
 
 // WithCanUseTool registers the tool-permission callback.
 func (o *Options) WithCanUseTool(f func(ctx context.Context, req *protocol.CanUseToolRequest) (protocol.PermissionResult, error)) *Options {

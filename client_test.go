@@ -263,3 +263,56 @@ func TestProtocol_ParseWireShapes(t *testing.T) {
 		t.Errorf("wrong snapshot type %T", msg)
 	}
 }
+
+func TestSupervisedCommandHookAndStrictInitialize(t *testing.T) {
+	cli := buildFakeCLI(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	t.Run("hook rejects before start", func(t *testing.T) {
+		calls := 0
+		opts := fakeOpts(cli, t).WithCommandHook(func(cmd *exec.Cmd) error {
+			calls++
+			if cmd.Process != nil {
+				t.Fatal("already started")
+			}
+			return os.ErrPermission
+		})
+		if _, err := codebuddy.NewSession(ctx, opts); err == nil || calls != 1 {
+			t.Fatalf("hook rejection calls=%d err=%v", calls, err)
+		}
+	})
+	t.Run("strict refuses rejected initialize", func(t *testing.T) {
+		opts := fakeOpts(cli, t).WithStrictControl(true).WithEnv(map[string]string{"FAKE_INIT_ERROR": "1", "PATH": os.Getenv("PATH")})
+		var child *exec.Cmd
+		opts.WithCommandHook(func(cmd *exec.Cmd) error { child = cmd; return nil })
+		s, err := codebuddy.NewSession(ctx, opts)
+		if s != nil {
+			_ = s.Close()
+		}
+		if err == nil || child == nil || child.ProcessState == nil {
+			t.Fatalf("strict init did not reject/reap: %v", err)
+		}
+	})
+	t.Run("strict permits acknowledged initialization", func(t *testing.T) {
+		var child *exec.Cmd
+		opts := fakeOpts(cli, t).WithStrictControl(true).WithCommandHook(func(cmd *exec.Cmd) error { child = cmd; return nil })
+		s, err := codebuddy.NewSession(ctx, opts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = s.Send("fixture"); err != nil {
+			t.Fatal(err)
+		}
+		for m := range s.Stream() {
+			if result, ok := m.(*protocol.ResultMessage); ok {
+				if !result.IsSuccess() {
+					t.Fatal("failed")
+				}
+				break
+			}
+		}
+		if err = s.Close(); err != nil || child.ProcessState == nil {
+			t.Fatalf("not reaped: %v", err)
+		}
+	})
+}

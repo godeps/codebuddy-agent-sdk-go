@@ -99,6 +99,8 @@ type Options struct {
 	CloseGraceMs int
 	// StderrHandler receives each stderr line (diagnostics).
 	StderrHandler func(string)
+	// CommandHook configures the host-owned process before any pipes or Start.
+	CommandHook func(*exec.Cmd) error
 }
 
 // ProcessTransport spawns codebuddy and manages stdin/stdout JSONL I/O.
@@ -112,6 +114,7 @@ type ProcessTransport struct {
 	closed    atomic.Bool
 	writeMu   sync.Mutex
 	msgs      chan protocol.Message
+	done      chan struct{}
 	ArgsBuilt []string // last built argv (diagnostics/tests)
 	EnvBuilt  []string
 }
@@ -121,7 +124,7 @@ func NewProcessTransport(opts Options) *ProcessTransport {
 	if opts.CloseGraceMs <= 0 {
 		opts.CloseGraceMs = defaultCloseGraceMs
 	}
-	return &ProcessTransport{opts: opts, msgs: make(chan protocol.Message, 64)}
+	return &ProcessTransport{opts: opts, msgs: make(chan protocol.Message, 64), done: make(chan struct{})}
 }
 
 // Initialize resolves the executable, builds argv/env, spawns the process,
@@ -139,6 +142,11 @@ func (t *ProcessTransport) Initialize(ctx context.Context) error {
 	cmd := exec.CommandContext(ctx, path, args...)
 	cmd.Dir = t.opts.CWD
 	cmd.Env = env
+	if t.opts.CommandHook != nil {
+		if err := t.opts.CommandHook(cmd); err != nil {
+			return fmt.Errorf("codebuddy: command hook: %w", err)
+		}
+	}
 
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
@@ -362,6 +370,7 @@ func (t *ProcessTransport) Close() error {
 	if !t.closed.CompareAndSwap(false, true) {
 		return nil
 	}
+	close(t.done)
 	if t.stdin != nil {
 		_ = t.stdin.Close()
 	}
@@ -405,7 +414,11 @@ func (t *ProcessTransport) readStdout(r io.Reader) {
 		if t.closed.Load() {
 			return
 		}
-		t.msgs <- msg // block on full channel (back-pressure)
+		select {
+		case t.msgs <- msg: // bounded back-pressure while open
+		case <-t.done:
+			return
+		}
 	}
 }
 

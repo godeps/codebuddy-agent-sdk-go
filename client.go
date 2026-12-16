@@ -241,6 +241,7 @@ func newRunner(ctx context.Context, opts *Options, oneShot bool) (*runner, error
 		DisableBackgroundTasks:     disableBg,
 		CloseGraceMs:               opts.CloseGraceMs,
 		StderrHandler:              opts.StderrHandler,
+		CommandHook:                opts.CommandHook,
 	}
 	if opts.Debug {
 		topts.Args = append([]string{"--debug"}, topts.Args...)
@@ -266,6 +267,10 @@ func newRunner(ctx context.Context, opts *Options, oneShot bool) (*runner, error
 	// initialize handshake (best-effort: some CLI versions do not require it,
 	// but sending it registers hooks/agents/sdk-mcp and is harmless).
 	if err := r.handshake(); err != nil {
+		if opts.StrictControl {
+			r.shutdown()
+			return nil, fmt.Errorf("codebuddy: strict initialize: %w", err)
+		}
 		// Non-fatal: log via stderr handler; the agent stream still works for
 		// plain prompts. We surface it only if the caller has no CanUseTool.
 		if opts.StderrHandler != nil {
@@ -370,10 +375,16 @@ func (r *runner) handshake() error {
 	}
 	body, berr := resp.Body()
 	if berr != nil || body.Subtype != "success" || len(body.Response) == 0 {
+		if r.opts.StrictControl {
+			return errors.New("initialize was not acknowledged")
+		}
 		return nil
 	}
 	var initResp protocol.InitializeResponse
 	if err := json.Unmarshal(body.Response, &initResp); err != nil {
+		if r.opts.StrictControl {
+			return errors.New("invalid initialize response")
+		}
 		return nil
 	}
 	r.initMu.Lock()
@@ -459,6 +470,10 @@ func (r *runner) handleControlRequest(req *protocol.ControlRequest) {
 	case protocol.ControlMcpMessage:
 		r.handleMcpMessage(req)
 	default:
+		if r.opts.StrictControl {
+			r.respondError(req.RequestID, "unsupported control request")
+			return
+		}
 		// Unknown control requests (e.g. elicitation) are acked as success so
 		// the CLI is never left waiting on a Deferred with no timeout.
 		r.respondSuccess(req.RequestID, map[string]any{})
@@ -507,6 +522,10 @@ func (r *runner) handleHook(req *protocol.ControlRequest) {
 		return
 	}
 	if r.opts.HookCallback == nil {
+		if r.opts.StrictControl {
+			r.respondError(req.RequestID, "no hook handler")
+			return
+		}
 		// Mirror the TS SDK default: proceed.
 		r.respondSuccess(req.RequestID, protocol.HookJSONOutput{Continue: boolPtr(true)})
 		return
